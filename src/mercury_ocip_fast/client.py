@@ -43,6 +43,7 @@ class Client[S: (TCPSessionSettings, SOAPSessionSettings)]:
         tls: If true, use a TLS link. A TLS link protects the password,
             so the client uses the plain-text login. If false, the
             client uses the encrypted login.
+        verify: If true, verify the TLS certificate of the server.
     """
 
     host: str
@@ -53,6 +54,7 @@ class Client[S: (TCPSessionSettings, SOAPSessionSettings)]:
     session_config: S = attrs.field()
     pool_config: SessionPoolSettings = attrs.field()
     tls: bool = True
+    verify: bool = True
     logger: logging.Logger = attrs.field(default=logging.getLogger(__name__))
     _requester: Requester = attrs.field(init=False)
     _pool: SessionPool[SessionAtom[S]] = attrs.field(init=False)
@@ -87,7 +89,8 @@ class Client[S: (TCPSessionSettings, SOAPSessionSettings)]:
             self.host,
             self.port,
             settings=self.session_config,
-            verify_ssl=self.tls,
+            tls=self.tls,
+            verify_ssl=self.verify,
         )
 
         try:

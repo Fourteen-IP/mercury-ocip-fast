@@ -58,7 +58,7 @@ async with Client(
 
 A client needs an async setup step before you can use it, and the `async with` block runs that step for you. If you would rather manage the lifetime yourself, build the client with `await Client.create(...)` and call `await client.close()` when you are done.
 
-`host`, `username`, `password`, `atom_type`, `session_config`, and `pool_config` are required. `port` and `tls` are optional, and `tls` defaults to `True`.
+`host`, `username`, `password`, `atom_type`, `session_config`, and `pool_config` are required. `port`, `tls`, and `verify` are optional. `tls` and `verify` default to `True`.
 
 ## Basic usage (SOAP)
 
@@ -239,7 +239,9 @@ The `tls` flag also picks the login flow:
 - **TLS on:** the client sends the plain-text login. The link is encrypted, so the password is safe to send as-is.
 - **TLS off:** the client sends the encrypted login. The password is hashed, so it never crosses the wire in clear text.
 
-For TCP, `tls` also turns the socket TLS on or off and controls certificate checks. For SOAP, HTTP versus HTTPS comes from the host URL you pass, and `tls` selects the login flow and controls the httpx certificate check.
+For TCP, `tls` also turns the socket TLS on or off. For SOAP, HTTP versus HTTPS comes from the host URL you pass, so `tls` only selects the login flow.
+
+`verify` is a separate setting. It controls the check of the server certificate. Set `verify=False` to keep TLS on for a server with a self-signed certificate.
 
 ## Response handling
 

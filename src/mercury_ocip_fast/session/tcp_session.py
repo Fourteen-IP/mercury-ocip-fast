@@ -51,6 +51,7 @@ class TCPSessionAtom:
         port: int | None = None,
         *,
         settings: TCPSessionSettings,
+        tls: bool = True,
         verify_ssl: bool = True,
     ) -> TCPSessionAtom:
         """Open a new TCP session. The session is not logged in.
@@ -65,7 +66,9 @@ class TCPSessionAtom:
             port: The TCP port of the server. This argument has priority over
                 a port in the endpoint. The default is 2209 (TLS).
             settings: The timeouts and the read size for the socket.
-            verify_ssl: If true, use TLS and verify the server certificate.
+            tls: If true, use TLS on the socket.
+            verify_ssl: If true, verify the server certificate. This argument
+                has no effect if ``tls`` is false.
 
         Returns:
             A new TCP session with an open socket.
@@ -75,7 +78,11 @@ class TCPSessionAtom:
             MErrorSocketInitialisation: If the endpoint has no host, or the
                 socket cannot open.
         """
-        ssl_context = ssl.create_default_context() if verify_ssl else None
+        ssl_context = ssl.create_default_context() if tls else None
+
+        if ssl_context is not None and not verify_ssl:
+            ssl_context.check_hostname = False
+            ssl_context.verify_mode = ssl.CERT_NONE
 
         try:
             host, tcp_port = split_host_port(endpoint, port, default=2209)

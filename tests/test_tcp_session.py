@@ -1,8 +1,8 @@
 """Tests for ``TCPSessionAtom``.
 
 Most tests run a small asyncio server on localhost. The server sends a canned
-BroadsoftDocument reply, so the read loop stops on the end tag. No TLS runs;
-``verify_ssl=False`` also turns TLS off for the TCP transport.
+BroadsoftDocument reply, so the read loop stops on the end tag. No TLS runs,
+because each test sets ``tls=False``.
 """
 
 import asyncio
@@ -37,7 +37,7 @@ class TestSendRoundTrip:
         server, host, port, received = await echo_server()
         async with server:
             atom = await TCPSessionAtom.open(
-                host, port, settings=TCPSessionSettings(), verify_ssl=False
+                host, port, settings=TCPSessionSettings(), tls=False
             )
             reply = await atom.send("<command/>")
             assert reply == "<BroadsoftDocument>reply</BroadsoftDocument>"
@@ -50,7 +50,7 @@ class TestOpen:
     async def test_open_bad_host_raises(self):
         with pytest.raises(MErrorSocketInitialisation):
             await TCPSessionAtom.open(
-                "", settings=TCPSessionSettings(connect_timeout=1), verify_ssl=False
+                "", settings=TCPSessionSettings(connect_timeout=1), tls=False
             )
 
 
@@ -59,7 +59,7 @@ class TestState:
         server, host, port, _ = await echo_server()
         async with server:
             atom = await TCPSessionAtom.open(
-                host, port, settings=TCPSessionSettings(), verify_ssl=False
+                host, port, settings=TCPSessionSettings(), tls=False
             )
             assert atom.is_alive() is True
             await atom.close()
@@ -72,7 +72,7 @@ class TestState:
                 host,
                 port,
                 settings=TCPSessionSettings(max_ttl_seconds=0),
-                verify_ssl=False,
+                tls=False,
             )
             assert atom.is_stale() is True
             await atom.close()
@@ -81,7 +81,7 @@ class TestState:
         server, host, port, _ = await echo_server()
         async with server:
             atom = await TCPSessionAtom.open(
-                host, port, settings=TCPSessionSettings(), verify_ssl=False
+                host, port, settings=TCPSessionSettings(), tls=False
             )
             before = atom.last_used
             atom.touch()

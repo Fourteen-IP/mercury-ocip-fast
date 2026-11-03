@@ -60,6 +60,7 @@ class SessionAtom[S: (TCPSessionSettings, SOAPSessionSettings)](Protocol):
         port: int | None = None,
         *,
         settings: S,
+        tls: bool = True,
         verify_ssl: bool = True,
     ) -> Self:
         """Open a new session to the endpoint. The session is not logged in."""

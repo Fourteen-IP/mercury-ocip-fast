@@ -59,6 +59,7 @@ class SOAPSessionAtom:
         port: int | None = None,
         *,
         settings: SOAPSessionSettings,
+        tls: bool = True,
         verify_ssl: bool = True,
     ) -> SOAPSessionAtom:
         """Make a new SOAP session. The session is not logged in.
@@ -73,6 +74,7 @@ class SOAPSessionAtom:
                 port in the URL. If None, the URL, or the scheme, sets the
                 port.
             settings: The timeouts for the httpx client.
+            tls: Not used. The scheme of the URL sets HTTP or HTTPS.
             verify_ssl: If true, verify the TLS certificate of the server.
 
         Returns:

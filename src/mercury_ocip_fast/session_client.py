@@ -39,6 +39,7 @@ class SessionClient:
         session_config: Transport settings for each session.
         tls: Whether to use TLS. If true, the client uses plain-text login; if
             false, it uses the encrypted login.
+        verify: Whether to verify the TLS certificate of the server.
     """
 
     host: str
@@ -46,6 +47,7 @@ class SessionClient:
     atom_type: type[SoapAtom]
     session_config: SOAPSessionSettings = attrs.field()
     tls: bool = True
+    verify: bool = True
     logger: logging.Logger = attrs.field(default=logging.getLogger(__name__))
     _requester: Requester = attrs.field(init=False)
 
@@ -75,7 +77,8 @@ class SessionClient:
             self.host,
             self.port,
             settings=self.session_config,
-            verify_ssl=self.tls,
+            tls=self.tls,
+            verify_ssl=self.verify,
         )
 
         authenticator = Authenticator(
@@ -100,7 +103,7 @@ class SessionClient:
             self.host,
             pair,
             settings=self.session_config,
-            verify_ssl=self.tls,
+            verify_ssl=self.verify,
         )
 
     async def __aenter__(self) -> Self:
