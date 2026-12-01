@@ -102,7 +102,9 @@ class SessionClient:
         return await self.atom_type.resume(
             self.host,
             pair,
+            port=self.port,
             settings=self.session_config,
+            tls=self.tls,
             verify_ssl=self.verify,
         )
 

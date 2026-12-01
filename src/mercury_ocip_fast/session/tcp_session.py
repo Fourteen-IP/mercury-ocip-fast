@@ -141,14 +141,16 @@ class TCPSessionAtom:
             MErrorSocketTimeout: If a read does not complete in time.
         """
         peer = self.writer.get_extra_info("peername")
-        oci_xml = build_broadsoft_envelope(payload, self.session_id).encode()
+        oci_xml = build_broadsoft_envelope(payload, self.session_id).encode(
+            "iso-8859-1"
+        )
 
         logger.debug("Send %d bytes to %s", len(oci_xml), peer)
 
         try:
             self.writer.writelines([oci_xml, b"\n"])
             await self.writer.drain()
-        except (ConnectionResetError, BrokenPipeError, RuntimeError) as e:
+        except (OSError, RuntimeError) as e:
             logger.warning(
                 "Lost the TCP connection to %s during the write: %s", peer, e
             )
@@ -172,7 +174,7 @@ class TCPSessionAtom:
                 raise MErrorSocketTimeout(
                     f"Read timeout after {self.settings.read_timeout}s: {e}"
                 ) from e
-            except (ConnectionResetError, BrokenPipeError, RuntimeError) as e:
+            except (OSError, RuntimeError) as e:
                 logger.warning(
                     "Lost the TCP connection to %s during the read after %d bytes: %s",
                     peer,
@@ -182,7 +184,14 @@ class TCPSessionAtom:
                 raise MErrorSocketDropped(f"Connection failed: {e}") from e
 
             if not chunk:
-                break
+                logger.warning(
+                    "TCP connection to %s closed before reply completed (%d bytes read)",
+                    peer,
+                    len(content),
+                )
+                raise MErrorSocketDropped(
+                    f"Connection closed before reply completed ({len(content)} bytes read)"
+                )
 
             content.extend(chunk)
 

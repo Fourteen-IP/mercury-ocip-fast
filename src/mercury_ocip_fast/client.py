@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import Sequence
 from itertools import batched
@@ -143,6 +144,19 @@ class Client[S: (TCPSessionSettings, SOAPSessionSettings)]:
         self = cls(**kwargs)
         return await self._async_setup()
 
+    async def _send_batch[R: OCIResponse](
+        self,
+        batch: Sequence[OCIRequest[R]],
+        response_type: type[R] | None,
+    ) -> list[R]:
+        """Send one batch over a pooled session."""
+        async with self._pool.session() as atom:
+            return await self._requester.send(
+                payload=[b.to_xml() for b in batch],
+                response_type=response_type or [b._response_cls for b in batch],
+                session=atom,
+            )
+
     @overload
     async def command[R: OCIResponse](self, request: OCIRequest[R]) -> R: ...
 
@@ -181,25 +195,21 @@ class Client[S: (TCPSessionSettings, SOAPSessionSettings)]:
         Returns:
             The parsed response, or a list of responses for a batch.
         """
-        all_results: list[R] = []
-
-        async with self._pool.session() as atom:
-            if isinstance(request, OCIRequest):
+        if isinstance(request, OCIRequest):
+            async with self._pool.session() as atom:
                 return await self._requester.send(
                     payload=request.to_xml(),
                     response_type=response_type or request._response_cls,
                     session=atom,
                 )
 
-            for batch in batched(request, 15):
-                result = await self._requester.send(
-                    payload=[b.to_xml() for b in batch],
-                    response_type=response_type or [b._response_cls for b in batch],
-                    session=atom,
-                )
-                all_results.extend(result)
+        if not request:
+            return []
 
-            return all_results
+        chunks = await asyncio.gather(
+            *(self._send_batch(batch, response_type) for batch in batched(request, 15))
+        )
+        return [item for chunk in chunks for item in chunk]
 
     async def close(self) -> None:
         """Close the client and every session in the pool.

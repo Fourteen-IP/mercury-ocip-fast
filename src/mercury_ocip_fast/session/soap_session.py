@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from urllib.parse import urlsplit
 
 import attrs
 import httpx
@@ -88,6 +89,11 @@ class SOAPSessionAtom:
         except ValueError as e:
             raise MErrorHttpInitialisation(str(e)) from e
 
+        if tls and urlsplit(url).scheme != "https":
+            raise MErrorHttpInitialisation(
+                f"tls=True requires an https:// endpoint, got {url!r}"
+            )
+
         timeout = httpx.Timeout(
             connect=settings.connect_timeout,
             read=settings.read_timeout,
@@ -116,8 +122,10 @@ class SOAPSessionAtom:
         cls,
         endpoint: str,
         pair: SessionPair,
+        port: int | None = None,
         *,
         settings: SOAPSessionSettings,
+        tls: bool = True,
         verify_ssl: bool = True,
     ) -> SOAPSessionAtom:
         """Make a SOAP session from a stored session pair.
@@ -129,13 +137,17 @@ class SOAPSessionAtom:
         Args:
             endpoint: The URL of the SOAP service.
             pair: The stored identity. It holds the cookie and the id.
+            port: The port of the service. Overrides any port in the URL.
             settings: The timeouts for the httpx client.
+            tls: If true, require an ``https://`` endpoint.
             verify_ssl: If true, verify the TLS certificate of the server.
 
         Returns:
             A SOAP session that uses the given pair.
         """
-        session = await cls.open(endpoint, settings=settings, verify_ssl=verify_ssl)
+        session = await cls.open(
+            endpoint, port, settings=settings, tls=tls, verify_ssl=verify_ssl
+        )
         session.http_client.cookies.set("JSESSIONID", pair.jsessionid)
         session.session_id = pair.session_id
 

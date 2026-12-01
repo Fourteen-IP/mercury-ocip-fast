@@ -104,7 +104,9 @@ class ResumableSessionAtom[S: (TCPSessionSettings, SOAPSessionSettings)](
         cls,
         endpoint: str,
         pair: SessionPair,
+        port: int | None = None,
         *,
         settings: S,
+        tls: bool = True,
         verify_ssl: bool = True,
     ) -> Self: ...

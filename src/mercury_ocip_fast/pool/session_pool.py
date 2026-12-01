@@ -71,6 +71,10 @@ class SessionPool[A: SessionAtom[Any]]:
             Exception: Any error from ``_create_fn`` or ``_auth_fn``.
         """
         atom = await self.default_factory()
+        if self._closed:
+            with suppress(Exception):
+                await atom.close()
+            raise MErrorPoolClosed("Cannot acquire from a closed pool.")
 
         self._all.append(atom)
         logger.debug(
@@ -87,10 +91,10 @@ class SessionPool[A: SessionAtom[Any]]:
         in ``suppress`` so cleanup errors never mask the original
         failure that triggered the discard.
         """
-        with suppress(Exception):
-            await atom.close()
         with suppress(ValueError):
             self._all.remove(atom)
+        with suppress(Exception):
+            await atom.close()
 
     async def _wait_for_idle(self) -> bool:
         """Block until every in-use session has been returned.
@@ -168,6 +172,9 @@ class SessionPool[A: SessionAtom[Any]]:
             ) from e
 
         try:
+            if self._closed:
+                raise MErrorPoolClosed("Cannot acquire from a closed pool.")
+
             while not self._idle.empty():
                 atom = self._idle.get_nowait()
 
@@ -220,10 +227,9 @@ class SessionPool[A: SessionAtom[Any]]:
                 await self._discard(atom)
         finally:
             self._semaphore.release()
-
-        if self._closed:
-            async with self._condition:
-                self._condition.notify_all()
+            if self._closed:
+                async with self._condition:
+                    self._condition.notify_all()
 
     async def close(self) -> None:
         """Shut the pool down and close every session.
