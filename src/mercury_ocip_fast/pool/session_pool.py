@@ -45,6 +45,7 @@ class SessionPool[A: SessionAtom[Any]]:
     _condition: asyncio.Condition = attrs.field(factory=asyncio.Condition)
     _semaphore: asyncio.Semaphore = attrs.field(init=False)
     _all: list[A] = attrs.field(factory=list)
+    _closing: set[asyncio.Task[None]] = attrs.field(factory=set)
     _closed: bool = attrs.field(default=False)
 
     def __attrs_post_init__(self) -> None:
@@ -95,6 +96,19 @@ class SessionPool[A: SessionAtom[Any]]:
             self._all.remove(atom)
         with suppress(Exception):
             await atom.close()
+
+    def _discard_background(self, atom: A) -> None:
+        """Remove an atom without blocking."""
+        with suppress(ValueError):
+            self._all.remove(atom)
+
+        async def _close() -> None:
+            with suppress(Exception):
+                await atom.close()
+
+        task = asyncio.create_task(_close())
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
 
     async def _wait_for_idle(self) -> bool:
         """Block until every in-use session has been returned.
@@ -190,7 +204,7 @@ class SessionPool[A: SessionAtom[Any]]:
                     "Discarding unhealthy idle session %s",
                     getattr(atom, "session_id", "?"),
                 )
-                await self._discard(atom)
+                self._discard_background(atom)
             return await self._make()
 
         except BaseException:
@@ -224,7 +238,7 @@ class SessionPool[A: SessionAtom[Any]]:
                     getattr(atom, "session_id", "?"),
                     reason,
                 )
-                await self._discard(atom)
+                self._discard_background(atom)
         finally:
             self._semaphore.release()
             if self._closed:
@@ -258,6 +272,9 @@ class SessionPool[A: SessionAtom[Any]]:
                 )
                 for atom in list(self._all):
                     await self._discard(atom)
+
+        if self._closing:
+            await asyncio.gather(*self._closing, return_exceptions=True)
 
         self._all.clear()
         logger.info("Session pool closed")

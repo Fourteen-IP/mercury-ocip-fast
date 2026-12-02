@@ -1,5 +1,7 @@
 """Tests for the ``SessionPool``: borrow, return, and discard session atoms."""
 
+import asyncio
+
 import pytest
 
 from mercury_ocip_fast.exceptions import MErrorPoolClosed, MErrorPoolExhausted
@@ -49,7 +51,8 @@ class TestAcquireRelease:
         with pytest.raises(RuntimeError):
             async with pool.session() as atom:
                 raise RuntimeError("boom")
-        # A failed block marks the atom unhealthy, so the pool closes it.
+        # A failed block marks the atom unhealthy, so the pool closes it in the background.
+        await asyncio.sleep(0)
         assert created[0].closed is True
         await pool.close()
 
@@ -64,6 +67,7 @@ class TestHealthChecks:
         atom.alive = False
         fresh = await pool.acquire()
         assert fresh is not atom
+        await asyncio.sleep(0)
         assert atom.closed is True
         await pool.release(fresh)
         await pool.close()
@@ -83,6 +87,7 @@ class TestHealthChecks:
         pool, created = make_pool(max_size=1)
         atom = await pool.acquire()
         await pool.release(atom, healthy=False)
+        await asyncio.sleep(0)
         assert atom.closed is True
         await pool.close()
 
