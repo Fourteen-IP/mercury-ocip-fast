@@ -7,11 +7,6 @@ RUN uv sync --frozen --only-group=docs
 ENV PATH=/app/.venv/bin:$PATH
 RUN mkdocs build -f mkdocs.yml -d /site
 
-FROM nginx:alpine
-
-USER 65532:65532
-
+FROM nginxinc/nginx-unprivileged:alpine
 COPY --from=builder /site /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/nginx.conf
-
 EXPOSE 8080
