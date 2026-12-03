@@ -8,5 +8,10 @@ ENV PATH=/app/.venv/bin:$PATH
 RUN mkdocs build -f mkdocs.yml -d /site
 
 FROM nginx:alpine
+
+USER 65532:65532
+
 COPY --from=builder /site /usr/share/nginx/html
-EXPOSE 80
+COPY nginx.conf /etc/nginx/nginx.conf
+
+EXPOSE 8080
