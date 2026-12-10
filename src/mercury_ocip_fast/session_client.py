@@ -5,6 +5,7 @@ from typing import Self, overload
 
 import attrs
 
+from mercury_ocip_fast._tracing import command_span, login_span
 from mercury_ocip_fast.authenticator import Authenticator
 from mercury_ocip_fast.commands.base_command import OCIRequest, OCIResponse
 from mercury_ocip_fast.requester import Requester
@@ -155,7 +156,8 @@ class SessionClient:
         Raises:
             MErrorLogin: If the server rejects the login.
         """
-        return await self._login_factory(username, password)
+        with login_span(self.host, self.port):
+            return await self._login_factory(username, password)
 
     async def resume(self, pair: SessionPair) -> SoapAtom:
         """Open a session from a stored pair, resuming an earlier login.
@@ -216,24 +218,27 @@ class SessionClient:
         Returns:
             The parsed response, or a list of responses for a batch.
         """
-        all_results: list[R] = []
+        if not isinstance(request, OCIRequest) and not request:
+            return []
 
-        if isinstance(request, OCIRequest):
-            return await self._requester.send(
-                payload=request.to_xml(),
-                response_type=response_type or request._response_cls,
-                session=session,
-            )
+        with command_span(self.host, self.port, request):
+            if isinstance(request, OCIRequest):
+                return await self._requester.send(
+                    payload=request.to_xml(),
+                    response_type=response_type or request._response_cls,
+                    session=session,
+                )
 
-        for batch in batched(request, 15):
-            result = await self._requester.send(
-                payload=[b.to_xml() for b in batch],
-                response_type=response_type or [b._response_cls for b in batch],
-                session=session,
-            )
-            all_results.extend(result)
+            all_results: list[R] = []
+            for batch in batched(request, 15):
+                result = await self._requester.send(
+                    payload=[b.to_xml() for b in batch],
+                    response_type=response_type or [b._response_cls for b in batch],
+                    session=session,
+                )
+                all_results.extend(result)
 
-        return all_results
+            return all_results
 
     async def close(self, session: SoapAtom) -> None:
         """Close one of the caller's sessions and let go of its transport.

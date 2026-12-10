@@ -342,6 +342,18 @@ Reading `session.pair` before the session has logged in raises `MErrorMissingSes
 
 To keep a `SessionClient` outside an `async with` block, build it with `await SessionClient.create(...)`. The client owns no sessions, so it has nothing of its own to close, but you still close every session you open.
 
+## OpenTelemetry tracing
+
+`mercury-ocip-fast` emits OpenTelemetry `CLIENT` spans via `opentelemetry-api` under the `mercury_ocip_fast` tracer. Nothing is required on the client side: if your application configures an OpenTelemetry `TracerProvider`, spans are exported automatically; otherwise tracing is a no-op.
+
+Spans created:
+
+- `ocip.<CommandName>` — single command calls on `Client.command()` and `SessionClient.command()`, with `ocip.command` set to the request class name.
+- `ocip.batch` — batch calls on `Client.command()` and `SessionClient.command()`, with `ocip.batch_size` set to the number of commands in the batch.
+- `ocip.login` — session logins via `SessionClient.open()`.
+
+Every span includes `peer.service` (`broadworks-ocip:<host>`), `server.address`, and `server.port` (when set).
+
 ## Use cases
 
 Pick mercury-ocip for:

@@ -6,6 +6,7 @@ from typing import Self, overload
 
 import attrs
 
+from mercury_ocip_fast._tracing import command_span
 from mercury_ocip_fast.authenticator import Authenticator
 from mercury_ocip_fast.commands.base_command import OCIRequest, OCIResponse
 from mercury_ocip_fast.pool.session_pool import SessionPool, SessionPoolSettings
@@ -195,21 +196,25 @@ class Client[S: (TCPSessionSettings, SOAPSessionSettings)]:
         Returns:
             The parsed response, or a list of responses for a batch.
         """
-        if isinstance(request, OCIRequest):
-            async with self._pool.session() as atom:
-                return await self._requester.send(
-                    payload=request.to_xml(),
-                    response_type=response_type or request._response_cls,
-                    session=atom,
-                )
-
-        if not request:
+        if not isinstance(request, OCIRequest) and not request:
             return []
 
-        chunks = await asyncio.gather(
-            *(self._send_batch(batch, response_type) for batch in batched(request, 15))
-        )
-        return [item for chunk in chunks for item in chunk]
+        with command_span(self.host, self.port, request):
+            if isinstance(request, OCIRequest):
+                async with self._pool.session() as atom:
+                    return await self._requester.send(
+                        payload=request.to_xml(),
+                        response_type=response_type or request._response_cls,
+                        session=atom,
+                    )
+
+            chunks = await asyncio.gather(
+                *(
+                    self._send_batch(batch, response_type)
+                    for batch in batched(request, 15)
+                )
+            )
+            return [item for chunk in chunks for item in chunk]
 
     async def close(self) -> None:
         """Close the client and every session in the pool.
