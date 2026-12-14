@@ -10,6 +10,8 @@ from mercury_ocip_fast.commands.base_command import OCIRequest, OCIResponse
 
 _tracer = trace.get_tracer("mercury_ocip_fast")
 
+type _AttrValue = str | int | Sequence[str]
+
 
 @contextmanager
 def _ocip_span(
@@ -17,10 +19,10 @@ def _ocip_span(
     *,
     host: str,
     port: int | None,
-    extra: Mapping[str, str | int] | None = None,
+    extra: Mapping[str, _AttrValue] | None = None,
 ) -> Iterator[Span]:
     """Start a client span with standard BroadWorks OCI-P attributes."""
-    attributes: dict[str, str | int] = {
+    attributes: dict[str, _AttrValue] = {
         "peer.service": f"broadworks-ocip:{host}",
         "server.address": host,
     }
@@ -63,6 +65,9 @@ def command_span[R: OCIResponse](
             "ocip.batch",
             host=host,
             port=port,
-            extra={"ocip.batch_size": len(request)},
+            extra={
+                "ocip.batch_size": len(request),
+                "ocip.commands": sorted({type(r).__name__ for r in request}),
+            },
         ) as span:
             yield span

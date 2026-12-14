@@ -349,7 +349,7 @@ To keep a `SessionClient` outside an `async with` block, build it with `await Se
 Spans created:
 
 - `ocip.<CommandName>` — single command calls on `Client.command()` and `SessionClient.command()`, with `ocip.command` set to the request class name.
-- `ocip.batch` — batch calls on `Client.command()` and `SessionClient.command()`, with `ocip.batch_size` set to the number of commands in the batch.
+- `ocip.batch` — batch calls on `Client.command()` and `SessionClient.command()`, with `ocip.batch_size` set to the number of commands in the batch and `ocip.commands` set to the sorted unique request class names.
 - `ocip.login` — session logins via `SessionClient.open()`.
 
 Every span includes `peer.service` (`broadworks-ocip:<host>`), `server.address`, and `server.port` (when set).
