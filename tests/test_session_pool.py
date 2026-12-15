@@ -41,7 +41,7 @@ class TestAcquireRelease:
     async def test_session_context_returns_healthy_atom(self):
         pool, created = make_pool(max_size=1)
         async with pool.session() as atom:
-            assert atom.is_alive()
+            assert atom.is_alive
         # The atom went back to the idle queue, not closed.
         assert created[0].closed is False
         await pool.close()
@@ -126,7 +126,57 @@ class TestClose:
     async def test_in_use_count(self):
         pool, _ = make_pool(max_size=2)
         a = await pool.acquire()
-        assert pool._in_use == 1
+        assert pool.in_use == 1
         await pool.release(a)
-        assert pool._in_use == 0
+        assert pool.in_use == 0
+        await pool.close()
+
+
+class TestRefreshOnRelease:
+    async def test_stale_atom_is_replaced_in_background_on_release(self):
+        pool, created = make_pool(max_size=2)
+        atom = await pool.acquire()
+        atom.stale = True
+
+        await pool.release(atom)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert atom.closed is True
+        assert len(created) == 2
+        assert len(pool.idle) == 1
+        fresh = await pool.acquire()
+        assert fresh is created[1]
+        await pool.release(fresh)
+        await pool.close()
+
+    async def test_aging_atom_is_rotated_before_expiry(self):
+        class AgingAtom(FakeAtom):
+            aging: bool = False
+
+            @property
+            def needs_refresh(self) -> bool:
+                return self.aging
+
+        created: list[AgingAtom] = []
+
+        async def factory() -> AgingAtom:
+            atom = AgingAtom(session_id=f"s{len(created)}")
+            created.append(atom)
+            return atom
+
+        pool = SessionPool(
+            default_factory=factory,
+            pool_settings=SessionPoolSettings(max_size=2),
+        )
+        first = await pool.acquire()
+        first.aging = True
+
+        await pool.release(first)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert first.closed is True
+        assert len(created) == 2
+        assert len(pool.idle) == 1
         await pool.close()

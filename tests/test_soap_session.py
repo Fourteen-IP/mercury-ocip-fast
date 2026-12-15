@@ -102,10 +102,10 @@ class TestResume:
 class TestOpen:
     async def test_open_builds_a_live_session(self):
         atom = await SOAPSessionAtom.open(ENDPOINT, settings=SOAPSessionSettings())
-        assert atom.is_alive()
+        assert atom.is_alive
         assert atom.endpoint == ENDPOINT
         await atom.close()
-        assert atom.is_alive() is False
+        assert atom.is_alive is False
 
     async def test_open_bad_url_raises(self):
         # A URL with no host cannot take an override port.
@@ -118,7 +118,7 @@ class TestOpen:
 class TestStale:
     async def test_fresh_session_is_not_stale(self):
         atom = make_atom(lambda r: soap_return(""))
-        assert atom.is_stale() is False
+        assert atom.is_stale is False
         await atom.close()
 
     async def test_zero_ttl_is_stale(self):
@@ -129,5 +129,5 @@ class TestStale:
             ),
             settings=SOAPSessionSettings(max_ttl_seconds=0),
         )
-        assert atom.is_stale() is True
+        assert atom.is_stale is True
         await atom.close()

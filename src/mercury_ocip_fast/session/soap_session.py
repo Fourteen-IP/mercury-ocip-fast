@@ -113,6 +113,7 @@ class SOAPSessionAtom:
             http_client=httpx.AsyncClient(
                 verify=verify_ssl,
                 timeout=timeout,
+                limits=httpx.Limits(keepalive_expiry=60.0),
             ),
             settings=settings,
         )
@@ -233,6 +234,7 @@ class SOAPSessionAtom:
             )
             raise MErrorHttpDropped(str(e)) from e
 
+        self.touch()
         logger.debug(
             "Receive %d bytes from %s, HTTP %d",
             len(response.text),
@@ -258,10 +260,23 @@ class SOAPSessionAtom:
                 e,
             )
 
+    @property
     def is_alive(self) -> bool:
         """Tell if the session is still connected."""
         return not self.http_client.is_closed
 
+    @property
     def is_stale(self) -> bool:
         """Tell if the session is past its time to live."""
         return (time.monotonic() - self.created_at) > self.settings.max_ttl_seconds
+
+    @property
+    def needs_refresh(self) -> bool:
+        """Tell if the session is nearing its TTL and should be rotated."""
+        return (time.monotonic() - self.created_at) >= (
+            self.settings.max_ttl_seconds * 0.9
+        )
+
+    def touch(self) -> None:
+        """Mark the session just used."""
+        self.last_used = time.monotonic()

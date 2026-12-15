@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 import ssl
 import time
 import uuid
+from contextlib import suppress
 from ssl import SSLContext
 
 import attrs
@@ -115,9 +117,28 @@ class TCPSessionAtom:
             logger.warning("Cannot open a TCP session to %s:%d: %s", host, tcp_port, e)
             raise MErrorSocketInitialisation(f"Connection failed: {e}") from e
 
+        cls.configure_socket(writer)
+
         return cls(
             reader=reader, writer=writer, ssl_context=ssl_context, settings=settings
         )
+
+    @staticmethod
+    def configure_socket(writer: asyncio.StreamWriter) -> None:
+        """Enable TCP_NODELAY and OS TCP keepalives on the underlying socket."""
+        sock: socket.socket | None = writer.get_extra_info("socket")
+        if sock is None:
+            return
+
+        with suppress(OSError):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            if hasattr(socket, "TCP_KEEPIDLE"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
+            if hasattr(socket, "TCP_KEEPINTVL"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+            if hasattr(socket, "TCP_KEEPCNT"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
 
     async def send(self, payload: str | list[str]) -> str:
         """Send one envelope to the server and return one reply.
@@ -199,6 +220,7 @@ class TCPSessionAtom:
                 break
 
         response = content.rstrip(b"\n").decode("iso-8859-1")
+        self.touch()
 
         logger.debug("Receive %d bytes from %s", len(content), peer)
 
@@ -215,6 +237,7 @@ class TCPSessionAtom:
         except (TimeoutError, Exception) as e:  # noqa: BLE001
             logger.debug("TLS close did not finish cleanly (harmless): %s", e)
 
+    @property
     def is_alive(self) -> bool:
         """Tell if the session is still connected.
 
@@ -232,9 +255,17 @@ class TCPSessionAtom:
 
         return True
 
+    @property
     def is_stale(self) -> bool:
         """Tell if the session is past its time to live."""
         return (time.monotonic() - self.created_at) > self.settings.max_ttl_seconds
+
+    @property
+    def needs_refresh(self) -> bool:
+        """Tell if the session is nearing its TTL and should be rotated."""
+        return (time.monotonic() - self.created_at) >= (
+            self.settings.max_ttl_seconds * 0.9
+        )
 
     def touch(self) -> None:
         """Mark the session just used."""

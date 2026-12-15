@@ -64,10 +64,16 @@ class FakeAtom:
         self.closed = True
         self.alive = False
 
+    @property
     def is_alive(self) -> bool:
         return self.alive
 
+    @property
     def is_stale(self) -> bool:
+        return self.stale
+
+    @property
+    def needs_refresh(self) -> bool:
         return self.stale
 
     @property

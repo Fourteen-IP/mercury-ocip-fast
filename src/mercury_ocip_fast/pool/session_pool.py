@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from typing import Any
 
@@ -28,119 +28,79 @@ class SessionPoolSettings:
 class SessionPool[A: SessionAtom[Any]]:
     """An async pool of reusable session atoms.
 
-    Borrow a session with `acquire` or the `session`
-    context manager, use it, then return it with `release`.
-
-    The pool recycles healthy sessions from its idle queue, creates
-    new ones up to ``pool_settings.max_size``, and discards stale or
-    broken ones.
-
-    Attributes:
-        pool_settings: Pool configuration (max size, timeouts).
+    Borrow a session with ``acquire`` or the ``session`` context manager,
+    use it, then return it with ``release``.
     """
 
     default_factory: Callable[[], Awaitable[A]]
     pool_settings: SessionPoolSettings = attrs.field(default=SessionPoolSettings())
-    _idle: asyncio.LifoQueue[A] = attrs.field(factory=asyncio.LifoQueue)
-    _condition: asyncio.Condition = attrs.field(factory=asyncio.Condition)
-    _semaphore: asyncio.Semaphore = attrs.field(init=False)
-    _all: list[A] = attrs.field(factory=list)
-    _closing: set[asyncio.Task[None]] = attrs.field(factory=set)
-    _closed: bool = attrs.field(default=False)
+    idle: list[A] = attrs.field(factory=list)
+    sessions: list[A] = attrs.field(factory=list)
+    semaphore: asyncio.Semaphore = attrs.field(init=False)
+    drained: asyncio.Event = attrs.field(factory=asyncio.Event)
+    closing: set[asyncio.Task[None]] = attrs.field(factory=set)
+    replenishing: set[asyncio.Task[None]] = attrs.field(factory=set)
+    closed: bool = attrs.field(default=False)
 
     def __attrs_post_init__(self) -> None:
-        """Initialise the semaphore now that ``max_size`` is known."""
-        self._semaphore = asyncio.Semaphore(self.pool_settings.max_size)
+        self.semaphore = asyncio.Semaphore(self.pool_settings.max_size)
         logger.debug("Pool initialized (max_size=%d)", self.pool_settings.max_size)
 
     @property
-    def _in_use(self) -> int:
-        """Count of sessions currently checked out (not in the idle queue)."""
-        return len(self._all) - self._idle.qsize()
+    def in_use(self) -> int:
+        """Count of sessions currently checked out."""
+        return len(self.sessions) - len(self.idle)
 
-    async def _make(self) -> A:
-        """Create and authenticate a new session.
+    def spawn(
+        self, coro: Coroutine[Any, Any, None], bucket: set[asyncio.Task[None]]
+    ) -> None:
+        """Schedule a background task and track it until completion."""
+        task = asyncio.create_task(coro)
+        bucket.add(task)
+        task.add_done_callback(bucket.discard)
 
-        Calls ``_create_fn`` to open a transport, then optionally runs
-        ``_auth_fn`` to authenticate it. If authentication fails, the
-        transport is closed.
+    async def replenish(self) -> None:
+        """Open and authenticate one replacement session into the idle stack."""
+        async with self.semaphore:
+            if self.closed or len(self.sessions) >= self.pool_settings.max_size:
+                return
+            try:
+                self.idle.append(await self.make())
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Background session replenishment failed: %s", e)
 
-        Returns:
-            A new, registered session atom.
-
-        Raises:
-            Exception: Any error from ``_create_fn`` or ``_auth_fn``.
-        """
+    async def make(self) -> A:
+        """Create and register a new session."""
         atom = await self.default_factory()
-        if self._closed:
+
+        if self.closed:
             with suppress(Exception):
                 await atom.close()
             raise MErrorPoolClosed("Cannot acquire from a closed pool.")
 
-        self._all.append(atom)
+        self.sessions.append(atom)
+
         logger.debug(
             "Created new session %s (total: %d)",
             getattr(atom, "session_id", "?"),
-            len(self._all),
+            len(self.sessions),
         )
         return atom
 
-    async def _discard(self, atom: A) -> None:
-        """Close *atom* and remove it from internal bookkeeping.
-
-        Both ``atom.close()`` and ``self._all.remove(atom)`` are wrapped
-        in ``suppress`` so cleanup errors never mask the original
-        failure that triggered the discard.
-        """
+    def discard(self, atom: A) -> None:
+        """Remove ``atom`` from bookkeeping and close it in the background."""
         with suppress(ValueError):
-            self._all.remove(atom)
-        with suppress(Exception):
-            await atom.close()
+            self.sessions.remove(atom)
 
-    def _discard_background(self, atom: A) -> None:
-        """Remove an atom without blocking."""
-        with suppress(ValueError):
-            self._all.remove(atom)
-
-        async def _close() -> None:
+        async def close_safely() -> None:
             with suppress(Exception):
                 await atom.close()
 
-        task = asyncio.create_task(_close())
-        self._closing.add(task)
-        task.add_done_callback(self._closing.discard)
-
-    async def _wait_for_idle(self) -> bool:
-        """Block until every in-use session has been returned.
-
-        Waits for ``_in_use`` to reach zero (all sessions back in the
-        idle queue) or ``pool_settings.wait_timeout`` seconds to
-        elapse, whichever comes first.
-
-        Returns:
-            ``True`` if all sessions were returned, ``False`` on timeout.
-        """
-        try:
-            async with self._condition:
-                await asyncio.wait_for(
-                    self._condition.wait_for(lambda: self._in_use == 0),
-                    timeout=self.pool_settings.wait_timeout,
-                )
-            return True
-        except TimeoutError:
-            return False
+        self.spawn(close_safely(), self.closing)
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[A]:
-        """Borrow a session for the duration of an ``async with`` block.
-
-        If the block raises, the session is marked unhealthy so it is
-        discarded rather than returned to the idle queue. This prevents
-        a partially-used session from being handed to the next caller.
-
-        Yields:
-            A session atom checked out from the pool.
-        """
+        """Borrow a session for the duration of an ``async with`` block."""
         atom = await self.acquire()
         healthy = True
         try:
@@ -152,28 +112,14 @@ class SessionPool[A: SessionAtom[Any]]:
             await self.release(atom, healthy=healthy)
 
     async def acquire(self) -> A:
-        """Check out a session from the pool.
-
-        Prefers reusing a healthy idle session. If the idle queue is
-        empty, creates a new one (up to ``max_size``). When all slots
-        are in use, blocks until one is returned or
-        ``acquire_timeout`` seconds pass.
-
-        Returns:
-            A session atom (idle-reused or freshly created).
-
-        Raises:
-            MErrorPoolClosed: If `close` has already been called.
-            MErrorPoolExhausted: If no session frees up within
-                ``acquire_timeout`` seconds.
-        """
-        if self._closed:
+        """Check out a session from the pool."""
+        if self.closed:
             logger.warning("Acquire attempted on closed pool")
             raise MErrorPoolClosed("Cannot acquire from a closed pool.")
 
         try:
             await asyncio.wait_for(
-                self._semaphore.acquire(),
+                self.semaphore.acquire(),
                 timeout=self.pool_settings.acquire_timeout,
             )
         except TimeoutError as e:
@@ -186,17 +132,13 @@ class SessionPool[A: SessionAtom[Any]]:
             ) from e
 
         try:
-            if self._closed:
-                raise MErrorPoolClosed("Cannot acquire from a closed pool.")
-
-            while not self._idle.empty():
-                atom = self._idle.get_nowait()
-
-                if atom.is_alive() and not atom.is_stale():
+            while self.idle:
+                atom = self.idle.pop()
+                if atom.is_alive and not atom.is_stale:
                     logger.debug(
                         "Reusing idle session %s (idle: %d)",
                         getattr(atom, "session_id", "?"),
-                        self._idle.qsize(),
+                        len(self.idle),
                     )
                     return atom
 
@@ -204,77 +146,78 @@ class SessionPool[A: SessionAtom[Any]]:
                     "Discarding unhealthy idle session %s",
                     getattr(atom, "session_id", "?"),
                 )
-                self._discard_background(atom)
-            return await self._make()
+                self.discard(atom)
 
+            return await self.make()
         except BaseException:
-            self._semaphore.release()
+            self.semaphore.release()
             raise
 
     async def release(self, atom: A, healthy: bool = True) -> None:
-        """Return a session to the pool.
-
-        Healthy sessions go back to the idle queue for reuse.
-        Unhealthy sessions (or any session returned to a closed pool)
-        are closed and removed from bookkeeping.
-
-        Args:
-            atom: The session being returned.
-            healthy: Pass ``False`` if the caller knows the session is
-                broken (e.g. an exception occurred while using it).
-        """
+        """Return a session to the pool, or rotate/discard it."""
         try:
-            if healthy and atom.is_alive() and not self._closed:
-                self._idle.put_nowait(atom)
-                logger.debug(
-                    "Returned session %s to pool (idle: %d)",
-                    getattr(atom, "session_id", "?"),
-                    self._idle.qsize(),
-                )
-            else:
-                reason = "closed" if self._closed else "unhealthy"
+            if not healthy or not atom.is_alive or self.closed:
+                reason = "closed" if self.closed else "unhealthy"
                 logger.debug(
                     "Discarding session %s on return (%s)",
                     getattr(atom, "session_id", "?"),
                     reason,
                 )
-                self._discard_background(atom)
+                self.discard(atom)
+            elif atom.needs_refresh:
+                logger.debug(
+                    "Rotating aging session %s in background",
+                    getattr(atom, "session_id", "?"),
+                )
+                self.discard(atom)
+                self.spawn(self.replenish(), self.replenishing)
+            else:
+                self.idle.append(atom)
+                logger.debug(
+                    "Returned session %s to pool (idle: %d)",
+                    getattr(atom, "session_id", "?"),
+                    len(self.idle),
+                )
         finally:
-            self._semaphore.release()
-            if self._closed:
-                async with self._condition:
-                    self._condition.notify_all()
+            self.semaphore.release()
+            if self.closed and self.in_use == 0:
+                self.drained.set()
 
     async def close(self) -> None:
-        """Shut the pool down and close every session.
-
-        Idle sessions are closed immediately. In-use sessions are
-        given up to ``wait_timeout`` seconds to be returned.
-        Anything still outstanding is force-closed.
-        """
-        if self._closed:
+        """Shut the pool down and close every session."""
+        if self.closed:
             return
 
-        self._closed = True
+        self.closed = True
         logger.info("Closing session pool...")
 
-        while not self._idle.empty():
-            await self._discard(self._idle.get_nowait())
+        for task in list(self.replenishing):
+            task.cancel()
 
-        if self._in_use > 0:
-            logger.info("Waiting for %d in-use session(s)...", self._in_use)
+        if self.replenishing:
+            await asyncio.gather(*self.replenishing, return_exceptions=True)
 
-            if not await self._wait_for_idle():
+        while self.idle:
+            self.discard(self.idle.pop())
+
+        if self.in_use > 0:
+            logger.info("Waiting for %d in-use session(s)...", self.in_use)
+            try:
+                await asyncio.wait_for(
+                    self.drained.wait(),
+                    timeout=self.pool_settings.wait_timeout,
+                )
+            except TimeoutError:
                 logger.warning(
                     "Timeout: %d session(s) still in use after %ss. Force closing...",
-                    self._in_use,
+                    self.in_use,
                     self.pool_settings.wait_timeout,
                 )
-                for atom in list(self._all):
-                    await self._discard(atom)
+                for atom in list(self.sessions):
+                    self.discard(atom)
 
-        if self._closing:
-            await asyncio.gather(*self._closing, return_exceptions=True)
+        if self.closing:
+            await asyncio.gather(*self.closing, return_exceptions=True)
 
-        self._all.clear()
+        self.sessions.clear()
         logger.info("Session pool closed")

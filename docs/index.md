@@ -172,10 +172,10 @@ Session settings hold the transport timeouts for each session. Use `TCPSessionSe
 from mercury_ocip_fast import TCPSessionSettings
 
 session_config = TCPSessionSettings(
-    connect_timeout=30,     # Seconds to wait for the socket to open.
-    read_timeout=30,        # Seconds to wait for a reply.
-    read_chunk_size=8192,   # Bytes to read from the socket at a time.
-    max_ttl_seconds=900,    # Session lifetime before it goes stale.
+    connect_timeout=30,      # Seconds to wait for the socket to open.
+    read_timeout=30,         # Seconds to wait for a reply.
+    read_chunk_size=8192,    # Bytes to read from the socket at a time.
+    max_ttl_seconds=79200,   # Session lifetime before it goes stale (22h).
 )
 ```
 
@@ -185,14 +185,14 @@ session_config = TCPSessionSettings(
 from mercury_ocip_fast import SOAPSessionSettings
 
 session_config = SOAPSessionSettings(
-    connect_timeout=30.0,   # Seconds to wait for the HTTP connection.
-    read_timeout=30.0,      # Seconds to wait for the HTTP reply.
-    write_timeout=30.0,     # Seconds to wait to send the request.
-    max_ttl_seconds=900,    # Session lifetime before it goes stale.
+    connect_timeout=30.0,    # Seconds to wait for the HTTP connection.
+    read_timeout=30.0,       # Seconds to wait for the HTTP reply.
+    write_timeout=30.0,      # Seconds to wait to send the request.
+    max_ttl_seconds=1500,    # Session lifetime before it goes stale (25m).
 )
 ```
 
-Both take keyword arguments only, and the values above are the defaults.
+Both take keyword arguments only, and the values above are the defaults. When a pooled session is returned past 90% of `max_ttl_seconds`, the pool discards it and opens a fresh authenticated replacement in the background so subsequent calls stay on warm sessions. TCP sockets also enable `TCP_NODELAY` and OS TCP keepalives (`60s` idle, `10s` interval, `3` probes).
 
 ### How SOAP pooling works
 

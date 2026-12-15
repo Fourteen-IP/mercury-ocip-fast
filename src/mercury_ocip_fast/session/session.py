@@ -11,17 +11,17 @@ class SOAPSessionSettings:
     connect_timeout: float = field(default=30.0)
     read_timeout: float = field(default=30.0)
     write_timeout: float = field(default=30.0)
-    max_ttl_seconds: int = field(default=900)
+    max_ttl_seconds: int = field(default=1500)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TCPSessionSettings:
-    """Timeouts and config for a TCP session"""
+    """Timeouts and config for a TCP session."""
 
     connect_timeout: int = field(default=30)
     read_timeout: int = field(default=30)
     read_chunk_size: int = field(default=8192)
-    max_ttl_seconds: int = field(default=900)
+    max_ttl_seconds: int = field(default=79200)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,10 +74,17 @@ class SessionAtom[S: (TCPSessionSettings, SOAPSessionSettings)](Protocol):
         """Close the session and let go of its transport."""
         ...
 
+    @property
+    def needs_refresh(self) -> bool:
+        """Is this Atom close to reaching its TTL and need refreshing?"""
+        ...
+
+    @property
     def is_alive(self) -> bool:
         """Is the session still connected?"""
         ...
 
+    @property
     def is_stale(self) -> bool:
         """Is the session past expiry?"""
         ...

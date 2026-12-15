@@ -61,9 +61,9 @@ class TestState:
             atom = await TCPSessionAtom.open(
                 host, port, settings=TCPSessionSettings(), tls=False
             )
-            assert atom.is_alive() is True
+            assert atom.is_alive is True
             await atom.close()
-            assert atom.is_alive() is False
+            assert atom.is_alive is False
 
     async def test_stale_when_ttl_zero(self):
         server, host, port, _ = await echo_server()
@@ -74,7 +74,7 @@ class TestState:
                 settings=TCPSessionSettings(max_ttl_seconds=0),
                 tls=False,
             )
-            assert atom.is_stale() is True
+            assert atom.is_stale is True
             await atom.close()
 
     async def test_touch_updates_last_used(self):
